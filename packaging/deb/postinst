@@ -1,0 +1,204 @@
+#!/bin/sh
+# The package never runs setup: installing it must not change who can
+# log in. An upgrade restarts a running daemon of this binary, so that
+# the daemon and the check sshd runs are the same version; sessions
+# survive a restart, and logins it gates are refused until it answers.
+# A first install over a program a setup already runs from
+# /usr/bin/labgrid-bouncer replaces it, and is an upgrade of that setup.
+set -e
+
+BIN=/usr/bin/labgrid-bouncer
+STATE=/var/lib/labgrid-bouncer
+RECORD=$STATE/setup.json
+UNDONE=$STATE/.dpkg-undone
+CONFIG=/etc/labgrid-bouncer/config.toml
+UNIT=labgrid-bouncer.service
+
+# same_path succeeds when path $1 leads to $2, whether or not the file
+# is there.
+same_path() {
+	[ "$(readlink -m -- "$1")" = "$(readlink -m -- "$2")" ]
+}
+
+recorded_binary() {
+	sed -n 's/^  "Binary": "\(.*\)",$/\1/p' "$RECORD" 2>/dev/null | head -n 1
+}
+
+# setup_uses_bin succeeds when the setup on this host runs $BIN.
+setup_uses_bin() {
+	b=$(recorded_binary)
+	[ -n "$b" ] && same_path "$b" "$BIN"
+}
+
+# recorded_config prints the configuration the setup record names.
+recorded_config() {
+	c=$(sed -n 's/^  "ConfigPath": "\(.*\)",$/\1/p' "$RECORD" 2>/dev/null | head -n 1)
+	echo "${c:-$CONFIG}"
+}
+
+# config_mode prints the mode the check takes from configuration $1
+# while the daemon is down: observe or enforce, or unknown where the
+# file is not safe or mode_scan may read it otherwise than the
+# check's TOML parser does. It must stay identical in prerm and
+# postinst; internal/install holds mode_scan to the Go code.
+config_mode() {
+	if ! [ -f "$1" ] || [ -L "$1" ] ||
+		[ -z "$(find "$1" "$(dirname -- "$1")" -maxdepth 0 -user 0 ! -perm /022 | sed -n 2p)" ]; then
+		echo unknown
+		return 0
+	fi
+	mode_scan <"$1"
+}
+
+# mode_scan reads a configuration on stdin and prints its mode as in
+# config_mode. Only a plain top-level mode = "word" line is read; any
+# other spelling of the key, a multi-line string or an unusual table
+# header gives unknown.
+mode_scan() {
+	awk '
+	{ sub(/\r$/, "") }
+	/"""|'"'''"'/ { u = 1; exit }
+	/^[ \t]*(#|$)/ { next }
+	/^[ \t]*\[/ { if ($0 !~ /^[ \t]*\[\[?[A-Za-z0-9_.-]+\]\]?[ \t]*(#.*)?$/) u = 1; exit }
+	/^[ \t]*["'"'"']?mode([^A-Za-z0-9_-]|$)/ {
+		if ($0 !~ /^[ \t]*mode[ \t]*=[ \t]*"[A-Za-z]*"[ \t]*(#.*)?$/) { u = 1; exit }
+		v = $0; sub(/^[^"]*"/, "", v); sub(/".*$/, "", v)
+		if (n++ && v != m) c = 1
+		m = v
+	}
+	END { if (u) print "unknown"; else if (c || m != "observe") print "enforce"; else print "observe" }'
+}
+
+# down_effect says what holds for logins while the daemon is down.
+down_effect() {
+	cfg=$(recorded_config)
+	case $(config_mode "$cfg") in
+	observe) echo "this host is in observe mode: logins are decided as before setup, and nothing is recorded until the daemon runs" ;;
+	enforce) echo "the logins it gates are refused until it runs; exempt principals and keys still get in" ;;
+	*) echo "the mode cannot be read from $cfg: in enforce mode the logins it gates are refused until it runs (exempt principals and keys still get in); in observe mode logins are decided as before setup and nothing is recorded" ;;
+	esac
+}
+
+# restart_daemon restarts the unit when it is active and runs $BIN.
+# It fails only when the daemon of the new version failed: the
+# package then stays half-configured, so apt and unattended upgrades
+# report the error until it is fixed, and "dpkg --configure -a"
+# restarts the daemon again. Meanwhile the logins the daemon gates
+# are refused, as with any stopped daemon. Called in a condition, so
+# set -e cannot end it before its message.
+restart_daemon() {
+	[ -d /run/systemd/system ] || return 0
+	# A unit that failed after an earlier attempt is started again
+	# once dpkg --configure -a runs this after the fix; a failed unit
+	# whose file is gone, or that runs another program, is no concern
+	# of the package's.
+	active=false
+	if systemctl is-active --quiet "$UNIT"; then
+		active=true
+	elif ! systemctl is-failed --quiet "$UNIT" ||
+		[ "$(systemctl show -p LoadState --value "$UNIT")" != loaded ]; then
+		return 0
+	fi
+	exe=$(systemctl show -p ExecStart --value "$UNIT" | sed -n 's/^{ path=\([^ ;]*\) ;.*/\1/p')
+	if [ -z "$exe" ] || ! same_path "$exe" "$BIN"; then
+		if $active; then
+			echo "labgrid-bouncer: $UNIT runs ${exe:-another program}, not $BIN; not restarted"
+		fi
+		return 0
+	fi
+	pid0=$(systemctl show -p MainPID --value "$UNIT")
+	echo "labgrid-bouncer: restarting $UNIT"
+	# Without this, retries after a failure run into systemd's start
+	# limit and fail although the cause was fixed.
+	systemctl reset-failed "$UNIT" 2>/dev/null || true
+	# deb-systemd-invoke honours policy-rc.d as Debian's own packages
+	# do; without it, policy-rc.d is asked directly.
+	if command -v deb-systemd-invoke >/dev/null 2>&1; then
+		deb-systemd-invoke restart "$UNIT" || true
+	else
+		rc=0
+		if [ -x /usr/sbin/policy-rc.d ]; then
+			/usr/sbin/policy-rc.d "$UNIT" restart || rc=$?
+		fi
+		if [ $rc -ne 101 ]; then
+			systemctl restart "$UNIT" || true
+		fi
+	fi
+	i=0
+	while [ $i -lt 15 ]; do
+		if systemctl is-failed --quiet "$UNIT"; then
+			restart_failed
+			return 1
+		fi
+		pid=$(systemctl show -p MainPID --value "$UNIT")
+		if [ "$pid" = "$pid0" ] && systemctl is-active --quiet "$UNIT"; then
+			echo "labgrid-bouncer: WARNING: $UNIT was not restarted (policy-rc.d, or the unit is not enabled): the daemon still runs the old version. Restart it: systemctl restart $UNIT" >&2
+			return 0
+		fi
+		if "$BIN" status >/dev/null 2>&1; then
+			return 0
+		fi
+		sleep 1
+		i=$((i + 1))
+	done
+	echo "labgrid-bouncer: WARNING: the daemon runs but does not answer 15 s after the restart; until it does, $(down_effect). See: systemctl status $UNIT; journalctl -u $UNIT" >&2
+}
+
+restart_failed() {
+	result=$(systemctl show -p Result --value "$UNIT")
+	status=$(systemctl show -p ExecMainStatus --value "$UNIT")
+	if [ "$result" = exit-code ] && [ "$status" = 78 ]; then
+		echo "labgrid-bouncer: ERROR: the new version refused the configuration (exit status 78) and $UNIT has stopped; $(down_effect). \"labgrid-bouncer check-setup\" names the line; fix it, then run \"dpkg --configure -a\"." >&2
+	else
+		echo "labgrid-bouncer: ERROR: $UNIT failed after the restart (result $result, exit status $status); $(down_effect). See: journalctl -u $UNIT; fix it, then run \"dpkg --configure -a\"." >&2
+	fi
+}
+
+# note_copies names another copy that sets up or shadows the package's
+# program: root's PATH finds /usr/local and /usr/sbin before /usr/bin.
+note_copies() {
+	b=$(recorded_binary)
+	if [ -n "$b" ] && ! same_path "$b" "$BIN"; then
+		echo "labgrid-bouncer: the setup on this host runs $b, not $BIN; the package does not change it. To use the package's program, run \"$b remove\" and then \"$BIN setup\"."
+		return 0
+	fi
+	for p in /usr/local/sbin/labgrid-bouncer /usr/local/bin/labgrid-bouncer /usr/sbin/labgrid-bouncer; do
+		if [ -e "$p" ] && ! [ "$(readlink -f -- "$p")" = "$(readlink -f -- "$BIN")" ]; then
+			echo "labgrid-bouncer: $p is another copy of the program and comes before $BIN in root's usual PATH: \"labgrid-bouncer\" runs that copy, and a setup made with it is not the package's. Delete it, or call $BIN by its full path."
+			return 0
+		fi
+	done
+}
+
+case "$1" in
+configure)
+	rm -f "$UNDONE"
+	rc=0
+	if [ -n "$2" ]; then
+		restart_daemon || rc=$?
+	elif setup_uses_bin; then
+		echo "labgrid-bouncer: the setup on this host runs $BIN, which the package has now replaced; this is handled as an upgrade of that setup"
+		restart_daemon || rc=$?
+	fi
+	note_copies || true
+	exit $rc
+	;;
+abort-remove)
+	if [ -f "$UNDONE" ] && ! [ -L "$UNDONE" ]; then
+		mode=$(head -n 1 "$UNDONE")
+		case $mode in
+		observe) again="To set it up again (observe mode): $BIN setup" ;;
+		enforce) again="To set it up again (enforce mode): $BIN setup --enforce" ;;
+		*) again="The mode it had could not be told from its configuration. To set it up again in observe mode: $BIN setup; in enforce mode: $BIN setup --enforce" ;;
+		esac
+		rm -f "$UNDONE"
+		echo "labgrid-bouncer: WARNING: the removal was aborted after \"labgrid-bouncer remove\" had undone the setup. The bouncer is no longer installed in sshd on this host: logins are decided by sshd's rules from before setup, and sessions are no longer ended on release. $again" >&2
+	fi
+	;;
+abort-upgrade | abort-deconfigure) ;;
+*)
+	echo "postinst called with unknown argument '$1'" >&2
+	exit 1
+	;;
+esac
+exit 0

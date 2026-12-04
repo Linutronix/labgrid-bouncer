@@ -1,0 +1,41 @@
+<!--
+SPDX-FileCopyrightText: 2026 Linutronix GmbH
+
+SPDX-License-Identifier: Apache-2.0
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 300" width="840" height="300" role="img" aria-labelledby="t d">
+<title id="t">One container per board: how it works</title>
+<desc id="d">On the exporter host rack-01 the program board-devices runs as root. It makes each board's device nodes in that board's container and repeats udev's events there. The containers gw-board-01 (192.0.2.11) and gw-board-02 (192.0.2.12) each run sshd with labgrid-bouncer and labgrid-exporter, and each has only its own board's devices: /dev/ttyUSB0 and /dev/sda in the first, /dev/ttyUSB1 in the second.</desc>
+<defs>
+<marker id="m-line" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9198a1"/></marker>
+<marker id="m-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#58a6ff"/></marker>
+<marker id="m-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3fb950"/></marker>
+<marker id="m-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#f85149"/></marker>
+</defs>
+<g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect x="20" y="20" width="800" height="265" rx="10" fill="none" stroke="#6e7681" stroke-dasharray="5 4"/>
+<text x="34" y="42" font-size="12" fill="#9198a1" text-anchor="start">exporter host rack-01</text>
+<rect x="180" y="48" width="480" height="54" rx="8" fill="#161b22" stroke="#9198a1"/>
+<text x="420" y="72" font-size="14" fill="#e6edf3" text-anchor="middle">board-devices (root)</text>
+<text x="420" y="90" font-size="12" fill="#9198a1" text-anchor="middle">makes each board's device nodes in its container, repeats udev's events</text>
+<rect x="60" y="140" width="330" height="125" rx="8" fill="#0c2d6b" stroke="#58a6ff"/>
+<text x="225" y="207.5" font-size="14" fill="#e6edf3" text-anchor="middle"></text>
+<text x="225" y="165" font-size="14" fill="#e6edf3" text-anchor="middle">container gw-board-01</text>
+<text x="225" y="187" font-size="12" fill="#9198a1" text-anchor="middle">address 192.0.2.11</text>
+<text x="225" y="205" font-size="12" fill="#9198a1" text-anchor="middle">sshd + labgrid-bouncer</text>
+<text x="225" y="223" font-size="12" fill="#9198a1" text-anchor="middle">labgrid-exporter</text>
+<text x="175" y="247" font-size="12" fill="#e6edf3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace">/dev/ttyUSB0</text>
+<text x="275" y="247" font-size="12" fill="#e6edf3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace">/dev/sda</text>
+<rect x="450" y="140" width="330" height="125" rx="8" fill="#0c2d6b" stroke="#58a6ff"/>
+<text x="615" y="207.5" font-size="14" fill="#e6edf3" text-anchor="middle"></text>
+<text x="615" y="165" font-size="14" fill="#e6edf3" text-anchor="middle">container gw-board-02</text>
+<text x="615" y="187" font-size="12" fill="#9198a1" text-anchor="middle">address 192.0.2.12</text>
+<text x="615" y="205" font-size="12" fill="#9198a1" text-anchor="middle">sshd + labgrid-bouncer</text>
+<text x="615" y="223" font-size="12" fill="#9198a1" text-anchor="middle">labgrid-exporter</text>
+<text x="615" y="247" font-size="12" fill="#e6edf3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace">/dev/ttyUSB1</text>
+<path d="M330 102L240 138" fill="none" stroke="#9198a1" stroke-width="1.5" marker-end="url(#m-line)"/>
+<path d="M510 102L600 138" fill="none" stroke="#9198a1" stroke-width="1.5" marker-end="url(#m-line)"/>
+<text x="222" y="122" font-size="12" fill="#9198a1" text-anchor="middle">device nodes</text>
+<text x="618" y="122" font-size="12" fill="#9198a1" text-anchor="middle">device nodes</text>
+</g>
+</svg>

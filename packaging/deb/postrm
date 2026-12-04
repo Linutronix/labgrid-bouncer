@@ -1,0 +1,65 @@
+#!/bin/sh
+# Purge deletes what "labgrid-bouncer remove --purge" would: the
+# program is gone by now, so this reads what the prerm's remove left
+# in removed.json. A setup still in place (made with another copy of
+# the program) keeps everything.
+set -e
+
+STATE=/var/lib/labgrid-bouncer
+REMOVED=$STATE/removed.json
+CONFIG_DIR=/etc/labgrid-bouncer
+CONFIG=$CONFIG_DIR/config.toml
+
+flag() {
+	grep -q "^  \"$1\": true,\?\$" "$REMOVED"
+}
+
+# safe_state succeeds when $STATE is a directory owned by root that no
+# one else can write: whoever can change it could point rm elsewhere.
+safe_state() {
+	[ -d "$STATE" ] && ! [ -L "$STATE" ] &&
+		[ -n "$(find "$STATE" -maxdepth 0 -user 0 ! -perm /022)" ]
+}
+
+purge() {
+	safe_state || return 0
+	rm -f "$STATE/.dpkg-remove" "$STATE/.dpkg-undone"
+	if [ -e "$STATE/setup.json" ]; then
+		echo "labgrid-bouncer: $STATE/setup.json: a setup is still in place; $STATE and $CONFIG_DIR were kept"
+		return 0
+	fi
+	[ -f "$REMOVED" ] && ! [ -L "$REMOVED" ] || return 0
+	if flag WroteConfig && grep -q "^  \"ConfigPath\": \"$CONFIG\",\$" "$REMOVED"; then
+		rm -f "$CONFIG"
+	fi
+	if flag CreatedConfigDir; then
+		rmdir "$CONFIG_DIR" 2>/dev/null || true
+	fi
+	if flag CreatedStateDir; then
+		rm -rf "$STATE"
+		return 0
+	fi
+	for f in setup.json removed.json sessions.json exporters.json \
+		observations.jsonl observations.jsonl.1 \
+		.setup-*.json .sessions-*.tmp .exporters-*.tmp; do
+		# shellcheck disable=SC2086 # the patterns are globs
+		rm -f "$STATE"/$f
+	done
+	rmdir "$STATE" 2>/dev/null || true
+}
+
+case "$1" in
+purge) purge ;;
+remove)
+	# The removal went through: postinst abort-remove will not run.
+	if safe_state; then
+		rm -f "$STATE/.dpkg-undone"
+	fi
+	;;
+upgrade | failed-upgrade | abort-install | abort-upgrade | disappear) ;;
+*)
+	echo "postrm called with unknown argument '$1'" >&2
+	exit 1
+	;;
+esac
+exit 0

@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: 2026 Linutronix GmbH
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: integration
+
+# The suites start containers, one of them privileged with systemd as
+# init. That is allowed here only because a hosted runner is a
+# disposable virtual machine. Never run these on a workstation; see
+# test/integration/README.md.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # A newer push to a pull request stops its older run; every run on
+  # main or by hand has its own group, so none is cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LB_SANDBOX: "1"
+      LB_IT_LOGDIR: ${{ github.workspace }}/it-logs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Runner facts
+        run: |
+          set -eu
+          nproc
+          free -m | head -2
+          df -h / | tail -1
+          docker version --format '{{.Server.Version}}'
+          if test -e /dev/kvm; then echo "/dev/kvm: present"; \
+            else echo "/dev/kvm: absent"; fi
+      - name: make integration
+        run: |
+          set -eu
+          mkdir -p "$LB_IT_LOGDIR"
+          set -o pipefail
+          # The rig leaves root-owned files in the test's temp
+          # directories, so the suite runs as root, here as in any
+          # virtual machine it runs in.
+          sudo --preserve-env env "PATH=$PATH" \
+            "GOCACHE=$(go env GOCACHE)" \
+            "GOMODCACHE=$(go env GOMODCACHE)" \
+            make integration 2>&1 | tee it.log
+      - name: Summary and floor
+        if: always()
+        # A suite whose environment variable is lost skips itself and
+        # go test passes; the floor catches that. Raise it when tests
+        # are added, never lower it to get green.
+        run: sh test/integration/check-log.sh it.log 60
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: integration-logs
+          path: |
+            it.log
+            it-logs
+          retention-days: 7
+
+  integration-systemd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      LB_VM: "1"
+      LB_IT_LOGDIR: ${{ github.workspace }}/it-logs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: make integration-systemd
+        run: |
+          set -eu
+          mkdir -p "$LB_IT_LOGDIR"
+          set -o pipefail
+          make integration-systemd 2>&1 | tee it.log
+      - name: Summary and floor
+        if: always()
+        # A suite whose environment variable is lost skips itself and
+        # go test passes; the floor catches that. Raise it when tests
+        # are added, never lower it to get green.
+        run: sh test/integration/check-log.sh it.log 35
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: integration-systemd-logs
+          path: |
+            it.log
+            it-logs
+          retention-days: 7

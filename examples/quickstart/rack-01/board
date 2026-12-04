@@ -1,0 +1,7 @@
+#!/bin/sh
+# A simulated board on a serial line: every line typed is answered
+# with the board's banner and a login prompt.
+name=$1
+while IFS= read -r _; do
+  printf '\nWelcome to %s, a simulated board on rack-01\n%s login: ' "$name" "$name"
+done

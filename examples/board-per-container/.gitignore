@@ -1,0 +1,3 @@
+.env
+gw-board-*/ssh_host_*
+gw-board-*/user_ca.pub

@@ -1,0 +1,131 @@
+# SPDX-FileCopyrightText: 2026 Linutronix GmbH
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # A newer push to a pull request stops its older run; every run on
+  # a push to main has its own group, so none is cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Tools run by CI are pinned here and are not module dependencies.
+  ACTIONLINT: github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+  GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.10.0
+  REUSE: reuse==6.3.0
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: make check
+        run: make check
+      - name: go vet for every build tag set
+        run: |
+          set -eu
+          # The tag sets the Makefile and the test READMEs use.
+          for tags in integration "integration systemd" \
+              "integration teststop" realhost teststop; do
+            echo "go vet -tags '$tags'"
+            go vet -tags "$tags" ./...
+          done
+      - name: actionlint
+        # setup-go pins GOTOOLCHAIN=local; the tool needs a newer Go.
+        env:
+          GOTOOLCHAIN: auto
+        run: go run "$ACTIONLINT"
+      - name: reuse lint
+        # Every file has a licence and a copyright holder (REUSE.toml).
+        run: pipx run "$REUSE" lint
+
+  arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: qemu-user and binfmt
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-user qemu-user-binfmt
+          command -v qemu-aarch64 qemu-arm
+          test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
+          test -e /proc/sys/fs/binfmt_misc/qemu-arm
+      - name: make test-arm
+        run: make test-arm
+
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Placeholder: the real maintainer is set only by the release.
+      DEB_MAINTAINER: CI build <ci@example.invalid>
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build the binaries twice and compare
+        run: |
+          set -eu
+          make release-bin DIST=dist-a
+          make release-bin DIST=dist-b
+          diff -r dist-a dist-b
+          (cd dist-a && sha256sum -c SHA256SUMS)
+      - name: Build the debs
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lintian
+          make release DIST=dist-deb
+          ls -l dist-deb
+      - name: govulncheck
+        # Fails on a vulnerability the binary reaches, so a new
+        # advisory also fails unrelated pull requests; wanted for a
+        # tool that decides who may log in. Binary mode needs the
+        # unstripped build, not the release files.
+        run: |
+          set -eu
+          make build
+          go run "$GOVULNCHECK" -mode=binary bin/labgrid-bouncer
+      - name: lintian
+        run: |
+          set -eu
+          # The package's own overrides cover what is intended; any
+          # remaining tag, also pedantic and experimental, fails.
+          for deb in dist-deb/*.deb; do
+            out=$(lintian --pedantic --display-info \
+              --display-experimental "$deb")
+            echo "$deb: ${out:-no tags}"
+            test -z "$out"
+          done

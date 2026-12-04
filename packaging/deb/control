@@ -1,0 +1,17 @@
+Package: labgrid-bouncer
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: @MAINTAINER@
+Installed-Size: @SIZE@
+Recommends: openssh-server
+Section: admin
+Priority: optional
+Homepage: https://github.com/Linutronix/labgrid-bouncer
+Description: drop-in ssh gatekeeper for labgrid exporter hosts, based on acquired places
+ Plugs into sshd on a labgrid exporter host. Admits an ssh login only
+ while the user has acquired a place on that host, and ends their
+ sessions when the place is released.
+ .
+ The package installs the program only. "labgrid-bouncer setup" puts
+ it in place (observe mode unless --enforce); removing the package
+ runs "labgrid-bouncer remove" first.

@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: 2026 Linutronix GmbH
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: release
+
+# A tag vX.Y.Z or vX.Y.Z-PRE builds the release and creates a draft
+# GitHub release with its files; a person publishes the draft. Run by
+# hand, the workflow builds the same files from the chosen branch and
+# keeps them as run artefacts only. The steps for the person making a
+# release are in docs/releasing.md.
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      maintainer:
+        description: 'Maintainer of the debs, "Name <address>"'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DEB_MAINTAINER: ${{ github.event_name == 'workflow_dispatch' && inputs.maintainer || vars.DEB_MAINTAINER }}
+    steps:
+      - name: DEB_MAINTAINER is set
+        run: |
+          if test -z "$DEB_MAINTAINER"; then
+            echo '::error::The repository variable DEB_MAINTAINER is not set. Set it to "Name <address>" (Settings, Secrets and variables, Actions, Variables), then re-run this workflow.'
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # No cache restored from other runs: the release is compiled
+          # from its sources alone.
+          cache: false
+      - name: Version
+        run: |
+          set -euo pipefail
+          if test "$GITHUB_REF_TYPE" = tag; then
+            tag=$GITHUB_REF_NAME
+            if ! printf '%s\n' "$tag" |
+                grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?'; then
+              echo "::error::Tag $tag is not vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-PRERELEASE."
+              exit 1
+            fi
+            if test "$(git rev-parse "refs/tags/$tag^{commit}")" != \
+                "$(git rev-parse HEAD)"; then
+              echo "::error::Tag $tag does not point at the checked-out commit."
+              exit 1
+            fi
+            # The tag itself, not git describe: another tag on the
+            # same commit must not name the release.
+            version=$tag
+          else
+            version=$(make -s version | sed -n 's/^VERSION=//p')
+          fi
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+          VERSION=$version make -s version | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: make check
+        run: make check
+      - name: Install lintian
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lintian
+      - name: Build twice and compare
+        run: |
+          set -eu
+          make release DIST=dist
+          # The second build has its own empty build cache, so that it
+          # compiles everything again instead of reusing the first.
+          GOCACHE=$RUNNER_TEMP/gocache-again make release DIST=dist-again
+          diff -r dist dist-again
+          ls -l dist
+      - name: Check the files
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          v=${VERSION#v}
+          d=$(make -s version | sed -n 's/^DEBVERSION=//p')
+          # The deb's file name has "-" where its version has "~".
+          f=$(printf '%s' "$d" | tr '~' '-')
+          {
+            echo SHA256SUMS
+            echo "labgrid-bouncer_${v}_LICENSES.txt"
+            for a in amd64 arm64 armv7; do
+              echo "labgrid-bouncer_${v}_linux_$a"
+            done
+            for a in amd64 arm64 armhf; do
+              echo "labgrid-bouncer_${f}_$a.deb"
+            done
+          } | LC_ALL=C sort >"$RUNNER_TEMP/want"
+          find dist -mindepth 1 -printf '%f\n' | LC_ALL=C sort >"$RUNNER_TEMP/got"
+          diff "$RUNNER_TEMP/want" "$RUNNER_TEMP/got"
+          "dist/labgrid-bouncer_${v}_linux_amd64" version |
+            grep -F "labgrid-bouncer $VERSION "
+          for deb in dist/*.deb; do
+            test "$(dpkg-deb -f "$deb" Version)" = "$d"
+            test "$(dpkg-deb -f "$deb" Maintainer)" = "$DEB_MAINTAINER"
+          done
+      - name: lintian
+        run: |
+          set -eu
+          # The package's own overrides cover what is intended; any
+          # remaining tag, also pedantic and experimental, fails.
+          for deb in dist/*.deb; do
+            out=$(lintian --pedantic --display-info \
+              --display-experimental "$deb")
+            echo "$deb: ${out:-no tags}"
+            test -z "$out"
+          done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  # The only job with write access, and only for a pushed tag.
+  draft:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - name: Check the files
+        run: cd dist && sha256sum -c SHA256SUMS
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --json tagName >/dev/null 2>&1; then
+            echo "::error::A release or draft for $TAG exists already. Delete it (gh release delete $TAG), then re-run this job."
+            exit 1
+          fi
+          set --
+          case $TAG in *-*) set -- --prerelease ;; esac
+          gh release create "$TAG" "$@" --draft --verify-tag \
+            --repo "$GITHUB_REPOSITORY" --title "labgrid-bouncer $TAG" \
+            --notes "The changes are in CHANGELOG.md. Check the files against SHA256SUMS as the install guide says." \
+            dist/*
+      - name: The release's files are the ones SHA256SUMS names
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # GitHub may store a file under another name than uploaded;
+          # SHA256SUMS would then name a file the release lacks.
+          { echo SHA256SUMS; awk '{print $2}' dist/SHA256SUMS; } |
+            LC_ALL=C sort >"$RUNNER_TEMP/want"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name' |
+            LC_ALL=C sort >"$RUNNER_TEMP/got"
+          if ! diff "$RUNNER_TEMP/want" "$RUNNER_TEMP/got"; then
+            echo "::error::The draft's file names differ from SHA256SUMS; fix the names, delete the draft and re-run."
+            exit 1
+          fi

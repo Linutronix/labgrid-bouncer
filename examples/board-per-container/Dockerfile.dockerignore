@@ -1,0 +1,7 @@
+# Only go.mod, go.sum, cmd, internal and this example are used.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!examples/board-per-container

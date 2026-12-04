@@ -1,0 +1,53 @@
+<!--
+SPDX-FileCopyrightText: 2026 Linutronix GmbH
+
+SPDX-License-Identifier: Apache-2.0
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 265" width="840" height="265" role="img" aria-labelledby="t d">
+<title id="t">How labgrid-bouncer works</title>
+<desc id="d">A user logs in over ssh, with an ssh certificate or with an ssh key. Both logins reach sshd on the exporter host. sshd asks the check, the check asks the daemon. The daemon follows the coordinator, which knows who holds which place, and ends ssh sessions on release.</desc>
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#57606a"/></marker>
+<marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0969da"/></marker>
+</defs>
+<g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#24292f">
+<rect x="258" y="20" width="364" height="230" rx="10" fill="none" stroke="#8c959f" stroke-dasharray="5 4"/>
+<text x="272" y="42" font-size="12" fill="#57606a">exporter host</text>
+
+<rect x="20" y="55" width="130" height="70" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+<text x="85" y="87" text-anchor="middle">user's laptop</text>
+<text x="85" y="105" text-anchor="middle" font-size="12" fill="#57606a">ssh login</text>
+
+<rect x="280" y="55" width="120" height="70" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+<text x="340" y="95" text-anchor="middle">sshd</text>
+
+<rect x="280" y="165" width="120" height="50" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+<text x="340" y="195" text-anchor="middle">check</text>
+
+<rect x="464" y="165" width="120" height="50" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+<text x="524" y="195" text-anchor="middle">daemon</text>
+<text x="432" y="237" text-anchor="middle" font-size="12" fill="#0969da">labgrid-bouncer</text>
+
+<rect x="678" y="165" width="144" height="50" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+<text x="750" y="187" text-anchor="middle">coordinator</text>
+<text x="750" y="205" text-anchor="middle" font-size="12" fill="#57606a">who holds which place</text>
+
+<g fill="none" stroke="#57606a" stroke-width="1.5">
+<path d="M150 76H278" marker-end="url(#a)"/>
+<path d="M150 108H278" marker-end="url(#a)"/>
+<path d="M340 125V163" marker-end="url(#a)"/>
+<path d="M400 190H462" marker-end="url(#a)"/>
+<path d="M584 190H676" marker-end="url(#a)"/>
+<path d="M524 165V90H402" stroke="#0969da" stroke-dasharray="5 4" marker-end="url(#b)"/>
+</g>
+<g font-size="12" fill="#57606a">
+<text x="204" y="69" text-anchor="middle">ssh certificate</text>
+<text x="204" y="101" text-anchor="middle">ssh key</text>
+<text x="348" y="149">may alice log in?</text>
+<text x="431" y="182" text-anchor="middle">asks</text>
+<text x="650" y="182" text-anchor="middle">follows</text>
+<text x="534" y="120" fill="#0969da">ends sessions</text>
+<text x="534" y="136" fill="#0969da">on release</text>
+</g>
+</g>
+</svg>

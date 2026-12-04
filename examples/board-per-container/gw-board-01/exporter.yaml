@@ -1,0 +1,11 @@
+## board-01: a USB serial adapter and a USB stick, matched by the
+## serial numbers the devices report. labgrid reads this file as a
+## template: "##" starts a comment.
+board-01:
+  USBSerialPort:
+    match:
+      ID_SERIAL_SHORT: BOARD01CON
+    speed: 115200
+  USBMassStorage:
+    match:
+      ID_SERIAL_SHORT: BOARD01SD

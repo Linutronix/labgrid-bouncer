@@ -1,0 +1,20 @@
+# "labgrid-bouncer COMMAND --help" and the README and pages in
+# /usr/share/doc/labgrid-bouncer are the reference; there is no man page.
+labgrid-bouncer: no-manual-page [usr/bin/labgrid-bouncer]
+# Static on purpose: sshd runs it for every login, and it must not
+# depend on the shared libraries of the host it is copied to.
+labgrid-bouncer: statically-linked-binary [usr/bin/labgrid-bouncer]
+# Built from the upstream tree for direct installation, not uploaded
+# to Debian: there is no ITP bug to close.
+labgrid-bouncer: initial-upload-closes-no-bugs [usr/share/doc/labgrid-bouncer/changelog.Debian.gz:1]
+# The unit is written by "labgrid-bouncer setup", not shipped, so
+# deb-systemd-helper does not know it; postinst restarts it only when
+# it is active and runs this package's program, which needs systemctl
+# is-active, show and restart.
+labgrid-bouncer: maintainer-script-calls-systemctl [postinst:*]
+# policy-rc.d is an interface at this fixed path (invoke-rc.d asks it
+# the same way); it is asked only where deb-systemd-invoke is missing.
+labgrid-bouncer: command-with-path-in-maintainer-script /usr/sbin/policy-rc.d * [postinst:*]
+# postinst names /usr/sbin/labgrid-bouncer only to warn of another copy
+# of the program there, which root's PATH would run first.
+labgrid-bouncer: bin-sbin-mismatch usr/sbin/labgrid-bouncer -> usr/bin/labgrid-bouncer [postinst]

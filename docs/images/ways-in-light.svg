@@ -1,0 +1,38 @@
+<!--
+SPDX-FileCopyrightText: 2026 Linutronix GmbH
+
+SPDX-License-Identifier: Apache-2.0
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 250" width="840" height="250" role="img" aria-labelledby="t d">
+<title id="t">Logins that go around the bouncer</title>
+<desc id="d">sshd asks the bouncer about a login with an ssh certificate or with a key from the bouncer's users file: with a place the user is logged in, without one refused. A login with a password or with a key in an account's authorized_keys file goes around the bouncer and is logged in without a place.</desc>
+<defs>
+<marker id="m-line" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#57606a"/></marker>
+<marker id="m-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0969da"/></marker>
+<marker id="m-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1a7f37"/></marker>
+<marker id="m-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#cf222e"/></marker>
+</defs>
+<g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect x="330" y="15" width="495" height="220" rx="10" fill="none" stroke="#8c959f" stroke-dasharray="5 4"/>
+<text x="344" y="37" font-size="12" fill="#57606a" text-anchor="start">sshd on the exporter host</text>
+<rect x="20" y="45" width="240" height="46" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+<text x="140" y="73" font-size="14" fill="#24292f" text-anchor="middle">ssh certificate</text>
+<rect x="20" y="105" width="240" height="46" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+<text x="140" y="133" font-size="14" fill="#24292f" text-anchor="middle">key from the bouncer's users file</text>
+<rect x="20" y="180" width="240" height="46" rx="8" fill="#ffebe9" stroke="#cf222e" stroke-dasharray="5 4"/>
+<text x="140" y="200" font-size="14" fill="#24292f" text-anchor="middle">password</text>
+<text x="140" y="218" font-size="12" fill="#57606a" text-anchor="middle">or a key in authorized_keys</text>
+<rect x="350" y="45" width="190" height="106" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+<text x="445" y="95" font-size="14" fill="#24292f" text-anchor="middle">labgrid-bouncer</text>
+<text x="445" y="113" font-size="12" fill="#57606a" text-anchor="middle">does the user hold a place?</text>
+<rect x="670" y="45" width="135" height="181" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+<text x="737.5" y="140.5" font-size="14" fill="#24292f" text-anchor="middle">logged in</text>
+<path d="M260 68H348" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#m-line)"/>
+<path d="M260 128H348" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#m-line)"/>
+<path d="M540 98H668" fill="none" stroke="#1a7f37" stroke-width="1.5" marker-end="url(#m-ok)"/>
+<text x="604" y="90" font-size="12" fill="#1a7f37" text-anchor="middle">yes</text>
+<text x="445" y="170" font-size="12" fill="#57606a" text-anchor="middle">no: refused</text>
+<path d="M260 203H668" fill="none" stroke="#cf222e" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#m-bad)"/>
+<text x="604" y="195" font-size="12" fill="#cf222e" text-anchor="middle">around the bouncer</text>
+</g>
+</svg>

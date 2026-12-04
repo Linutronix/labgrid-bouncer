@@ -1,0 +1,6 @@
+## board-02: a USB serial adapter.
+board-02:
+  USBSerialPort:
+    match:
+      ID_SERIAL_SHORT: BOARD02CON
+    speed: 115200

@@ -1,0 +1,67 @@
+# One container per board on an exporter host with two boards. Each
+# container is an exporter host of its own: its own address on the lab
+# network, sshd, the stock exporter and labgrid-bouncer.
+#
+# Set in .env (see README.md): LAB_PARENT, LAB_SUBNET, LAB_GATEWAY,
+# GW_BOARD_01_IP, GW_BOARD_02_IP and LG_COORDINATOR.
+name: boards
+
+x-gateway: &gateway
+  image: labgrid-bouncer-board-gateway
+  pull_policy: never
+  command: ["gw-entrypoint"]
+  restart: unless-stopped
+  environment:
+    LG_COORDINATOR: ${LG_COORDINATOR:?set LG_COORDINATOR in .env}
+    BOUNCER_MODE: ${BOUNCER_MODE:-enforce}
+    BOUNCER_CHECK: ${BOUNCER_CHECK:-strict}
+  # NET_ADMIN loads the container's own packet filter. Without MKNOD
+  # nobody inside, root included, can make a device node: the nodes of
+  # this board are made from outside by board-devices.
+  cap_add: [NET_ADMIN]
+  cap_drop: [MKNOD]
+  # USB serial adapters (ttyUSB, ttyACM) and USB storage (sd). The
+  # rule allows the device class; which devices have a node in the
+  # container is what separates the boards.
+  device_cgroup_rules:
+    - "c 188:* rwm"
+    - "c 166:* rwm"
+    - "b 8:* rwm"
+
+services:
+  gw-board-01:
+    <<: *gateway
+    build:
+      context: ../..
+      dockerfile: examples/board-per-container/Dockerfile
+    hostname: gw-board-01
+    container_name: gw-board-01
+    volumes:
+      - /run/udev:/run/udev:ro
+      - ./gw-board-01:/gateway:ro
+    networks:
+      lab:
+        ipv4_address: ${GW_BOARD_01_IP:?set GW_BOARD_01_IP in .env}
+
+  gw-board-02:
+    <<: *gateway
+    hostname: gw-board-02
+    container_name: gw-board-02
+    depends_on: [gw-board-01]
+    volumes:
+      - /run/udev:/run/udev:ro
+      - ./gw-board-02:/gateway:ro
+    networks:
+      lab:
+        ipv4_address: ${GW_BOARD_02_IP:?set GW_BOARD_02_IP in .env}
+
+networks:
+  lab:
+    driver: ipvlan
+    driver_opts:
+      parent: ${LAB_PARENT:?set LAB_PARENT in .env}
+      ipvlan_mode: l2
+    ipam:
+      config:
+        - subnet: ${LAB_SUBNET:?set LAB_SUBNET in .env}
+          gateway: ${LAB_GATEWAY:?set LAB_GATEWAY in .env}

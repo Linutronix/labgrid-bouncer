@@ -1,0 +1,67 @@
+# labgrid-bouncer quickstart: a labgrid coordinator, an exporter host
+# rack-01 with two simulated boards and the bouncer, and a client
+# laptop. No ports are published, nothing is privileged, and the only
+# storage is the named volumes; "docker compose down -v" removes all.
+# Needs Docker Engine 20.10 and Compose 2.3.3 (top-level name, --wait)
+# or later; healthchecks use no option of later engines.
+name: quickstart
+
+# One image for all three; the coordinator's entry builds it.
+x-image: &image
+  image: labgrid-bouncer-quickstart
+  pull_policy: never
+
+services:
+  coordinator:
+    image: labgrid-bouncer-quickstart
+    build:
+      context: ../..
+      dockerfile: examples/quickstart/Dockerfile
+    hostname: coordinator
+    working_dir: /var/lib/coordinator
+    command: ["labgrid-coordinator", "--listen", "0.0.0.0:20408"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 20408), 1)"]
+      interval: 2s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  rack-01:
+    <<: *image
+    hostname: rack-01
+    command: ["rack-01-entrypoint"]
+    volumes:
+      - ca:/ca
+      - keys:/keys
+    depends_on:
+      coordinator:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "rack-01-entrypoint", "health"]
+      interval: 2s
+      timeout: 5s
+      retries: 8
+      start_period: 120s
+
+  laptop:
+    <<: *image
+    hostname: laptop
+    command: ["laptop-entrypoint"]
+    environment:
+      LG_COORDINATOR: coordinator:20408
+    volumes:
+      - keys:/keys:ro
+    depends_on:
+      rack-01:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "laptop-entrypoint", "health"]
+      interval: 2s
+      timeout: 10s
+      retries: 8
+      start_period: 120s
+
+volumes:
+  ca:
+  keys:

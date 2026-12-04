@@ -1,0 +1,13 @@
+## Two boards, each a serial port behind ser2net on rack-01's
+## loopback. labgrid reads this file as a template: "##" starts a
+## comment, "#" a statement.
+board-01:
+  NetworkSerialPort:
+    host: 127.0.0.1
+    port: 4001
+    speed: 115200
+board-02:
+  NetworkSerialPort:
+    host: 127.0.0.1
+    port: 4002
+    speed: 115200

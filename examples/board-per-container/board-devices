@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""Hand each board's devices to its container.
+
+Runs as root on the exporter host, beside Docker. A container with its
+own network namespace has no device nodes of the host and does not
+receive udev's events, so the stock labgrid exporter in it would
+neither open a board's devices nor notice a replug. For every tty and
+block device whose ID_PATH (the physical USB port) belongs to a board,
+this program
+
+- makes the device node in that board's container, and removes it
+  when the device goes away, and
+- repeats udev's event in the container's network namespace, where
+  the exporter listens for it.
+
+It brings a container's nodes in line when it starts, whenever one of
+the containers starts, every 30 seconds, and at once after anything
+failed: a node left behind after a replug could belong to another
+board's device. A pass first handles the events that wait, so that a
+replug in progress is not taken for one it missed.
+
+Where such a pass had to change a node, an event did not reach the
+container's exporter, which then holds on to a device that is gone or
+does not know a new one. The exporter is restarted there (it is sent
+TERM, and the container's entrypoint starts it again), so that it
+reads the devices anew.
+
+usage: board-devices BOARDS.json
+BOARDS.json: {"container name": ["ID_PATH prefix", ...], ...}
+
+An example, not a supported part of labgrid-bouncer; see README.md.
+"""
+import ctypes
+import json
+import os
+import selectors
+import socket
+import stat
+import subprocess
+import sys
+import time
+
+NETLINK_KOBJECT_UEVENT = 15
+GROUP_UDEV = 2  # what udev sends after its rules ran; group 1 is the kernel's
+CLONE_NEWNET = 0x40000000
+SUBSYSTEMS = ("tty", "block")
+MANAGED = ("ttyUSB", "ttyACM", "sd")
+SYNC_EVERY = 30  # seconds
+SYNC_READS = 5  # readings of udev's database per pass, see sync()
+# Ends the exporter in a container; its entrypoint starts it again.
+EXPORTER_STOP = ("pkill", "-TERM", "-f", "labgrid-exporter")
+
+libc = ctypes.CDLL(None, use_errno=True)
+
+
+def log(*words):
+    print(*words, flush=True)
+
+
+def load(path):
+    with open(path) as f:
+        boards = json.load(f)
+    for name, prefixes in boards.items():
+        if not isinstance(prefixes, list) or not all(isinstance(p, str) and p for p in prefixes):
+            sys.exit("%s: %s must be a list of ID_PATH prefixes" % (path, name))
+    return boards
+
+
+def board_of(boards, id_path):
+    """The container a device on this USB port belongs to, or None."""
+    if not id_path:
+        return None
+    for name, prefixes in boards.items():
+        for p in prefixes:
+            if id_path == p or id_path.startswith((p + ":", p + "-", p + ".")):
+                return name
+    return None
+
+
+def pid_of(name):
+    """The container's first process, or 0 when it does not run."""
+    r = subprocess.run(["docker", "inspect", "-f", "{{.State.Pid}}", name],
+                       capture_output=True, text=True)
+    try:
+        return int(r.stdout.strip())
+    except ValueError:
+        return 0
+
+
+class Container:
+    """What is held of one running container: its /dev as a directory
+    descriptor and a netlink socket in its network namespace.
+
+    Everything is done through these two, never through a path with a
+    process id in it: the id of a container that ended can be given
+    to a process of the host, whose /dev is the host's.
+    """
+
+    def __init__(self, name):
+        self.name = name
+        self.pid = 0
+        self.dev = -1
+        self.sock = None
+        self.changed = False  # a node was made or removed
+        self.due = False  # the exporter is to be restarted
+
+    def close(self):
+        if self.dev >= 0:
+            os.close(self.dev)
+        if self.sock:
+            self.sock.close()
+        self.pid, self.dev, self.sock = 0, -1, None
+        self.due = False
+
+    def attach(self):
+        """Holds the container as it runs now. False when it does not."""
+        pid = pid_of(self.name)
+        if pid and pid == self.pid:
+            return True
+        self.close()
+        if not pid:
+            return False
+        dev, sock = -1, None
+        try:
+            # O_NOFOLLOW: a /dev that is a link would lead out of the
+            # container's file system.
+            dev = os.open("/proc/%d/root/dev" % pid,
+                          os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            sock = netns_socket(pid)
+            if pid_of(self.name) != pid:
+                raise OSError("the container ended meanwhile")
+        except OSError as e:
+            log("container", self.name, "not held:", e)
+            if dev >= 0:
+                os.close(dev)
+            if sock:
+                sock.close()
+            return False
+        self.pid, self.dev, self.sock = pid, dev, sock
+        return True
+
+    def held(self):
+        return self.dev >= 0 or self.attach()
+
+
+def netns_socket(pid):
+    """A netlink socket in the network namespace of process PID."""
+    own = os.open("/proc/self/ns/net", os.O_RDONLY)
+    try:
+        theirs = os.open("/proc/%d/ns/net" % pid, os.O_RDONLY)
+        try:
+            if libc.setns(theirs, CLONE_NEWNET) != 0:
+                raise OSError(ctypes.get_errno(), "setns")
+            try:
+                return socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_KOBJECT_UEVENT)
+            finally:
+                if libc.setns(own, CLONE_NEWNET) != 0:
+                    sys.exit("cannot return to the host's network namespace")
+        finally:
+            os.close(theirs)
+    finally:
+        os.close(own)
+
+
+def base_of(devname):
+    """NAME of /dev/NAME, or None for anything else."""
+    base = os.path.basename(devname)
+    if base in ("", ".", "..") or devname != "/dev/" + base:
+        return None
+    return base
+
+
+def make_node(c, devname):
+    """Makes the host's node DEVNAME in the container. False on failure."""
+    base = base_of(devname)
+    if base is None or not c.held():
+        return base is None
+    try:
+        st = os.stat(devname)
+        try:
+            have = os.stat(base, dir_fd=c.dev, follow_symlinks=False)
+            if (have.st_mode, have.st_rdev, have.st_uid, have.st_gid) == \
+                    (st.st_mode, st.st_rdev, st.st_uid, st.st_gid):
+                return True
+            os.unlink(base, dir_fd=c.dev)
+        except FileNotFoundError:
+            pass
+        # No access until the owner is set, and never through a link.
+        os.mknod(base, stat.S_IFMT(st.st_mode), st.st_rdev, dir_fd=c.dev)
+        os.chown(base, st.st_uid, st.st_gid, dir_fd=c.dev, follow_symlinks=False)
+        fd = os.open(base, os.O_PATH | os.O_NOFOLLOW, dir_fd=c.dev)
+        try:
+            os.chmod("/proc/self/fd/%d" % fd, stat.S_IMODE(st.st_mode))
+        finally:
+            os.close(fd)
+        c.changed = True
+        log("node", c.name, devname, "%d:%d" % (os.major(st.st_rdev), os.minor(st.st_rdev)))
+        return True
+    except OSError as e:
+        log("node", c.name, devname, "not made:", e)
+        return False
+
+
+def remove_node(c, devname):
+    """Removes the node from the container. False on failure."""
+    base = base_of(devname)
+    if base is None or not c.held():
+        return base is None
+    try:
+        os.unlink(base, dir_fd=c.dev)
+        c.changed = True
+        log("node", c.name, devname, "removed")
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log("node", c.name, devname, "not removed:", e)
+        return False
+    return True
+
+
+def host_devices(boards):
+    """{container: {"/dev/NAME", ...}} from udev's database."""
+    want = {name: set() for name in boards}
+    out = subprocess.run(["udevadm", "info", "--export-db"],
+                         capture_output=True, text=True, check=True).stdout
+    for block in out.split("\n\n"):
+        p = {}
+        for line in block.splitlines():
+            if line.startswith("E: ") and "=" in line:
+                k, v = line[3:].split("=", 1)
+                p[k] = v
+        name = board_of(boards, p.get("ID_PATH"))
+        if name and p.get("SUBSYSTEM") in SUBSYSTEMS and p.get("DEVNAME"):
+            want[name].add(p["DEVNAME"])
+    return want
+
+
+def restart_exporter(c):
+    """Ends the exporter in the container. False on failure."""
+    try:
+        r = subprocess.run(("docker", "exec", c.name) + EXPORTER_STOP,
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log("exporter", c.name, "not restarted:", e)
+        return False
+    if r.returncode != 0:
+        # pkill found none (1, silent): the entrypoint is about to
+        # start one. docker exec also exits 1 when it could not run
+        # pkill, for a paused container, but says why.
+        why = (r.stderr + r.stdout).strip()
+        none = r.returncode == 1 and not why
+        log("exporter", c.name, "not restarted:",
+            "none runs" if none else why or "status %d" % r.returncode)
+        return none
+    log("exporter", c.name, "restarted")
+    return True
+
+
+def sync(boards, containers, only=None, drain=lambda: (0, True)):
+    """Brings the containers' nodes in line with the host's devices.
+    False when something could not be done.
+
+    Without ONLY, a container whose nodes had to be changed missed an
+    event, and its exporter is restarted. With ONLY the container has
+    just started and its exporter has yet to read the devices.
+
+    DRAIN handles the udev messages that wait to be read and returns
+    their number and whether all went well."""
+    ok = True
+    # A change the database shows while its event still waits was not
+    # missed: counted here, it would restart an exporter that is about
+    # to get the event. So the events are handled first, and the
+    # database is taken only when none came while it was read.
+    for _ in range(SYNC_READS):
+        try:
+            want = host_devices(boards)
+        except (OSError, subprocess.CalledProcessError) as e:
+            log("udev's database not read:", e)
+            return False
+        n, drained = drain()
+        ok = drained and ok
+        if n == 0:
+            break
+    else:
+        log("udev's database keeps changing: nodes compared at the next pass")
+        return False
+    for name, nodes in want.items():
+        if only and name != only:
+            continue
+        c = containers[name]
+        if not c.attach():
+            continue
+        c.changed = False
+        try:
+            there = os.listdir(c.dev)
+        except OSError as e:
+            log("container", name, "/dev not listed:", e)
+            c.close()
+            ok = False
+            continue
+        for base in there:
+            if base.startswith(MANAGED) and "/dev/" + base not in nodes:
+                ok = remove_node(c, "/dev/" + base) and ok
+        for devname in sorted(nodes):
+            ok = make_node(c, devname) and ok
+        # Kept until it worked: the next pass finds the nodes right.
+        c.due = not only and (c.due or c.changed)
+        if c.due:
+            c.due = not restart_exporter(c)
+            ok = ok and not c.due
+    return ok
+
+
+def send(c, msg):
+    """Repeats a udev message in the container. False on failure."""
+    if not c.held():
+        return False
+    try:
+        c.sock.sendto(msg, (0, GROUP_UDEV))
+        return True
+    except OSError as e:
+        log("event", c.name, "not sent:", e)
+        c.close()
+        return False
+
+
+def properties(msg):
+    """The properties of a udev monitor message, or None."""
+    if not msg.startswith(b"libudev\0") or len(msg) < 40:
+        return None
+    start = int.from_bytes(msg[16:20], sys.byteorder)
+    props = {}
+    for kv in msg[start:].split(b"\0"):
+        if b"=" in kv:
+            k, v = kv.split(b"=", 1)
+            props[k.decode(errors="replace")] = v.decode(errors="replace")
+    return props
+
+
+def handle(boards, containers, msg):
+    """Acts on one udev message: the node, then the event repeated in
+    the board's container. False on failure."""
+    p = properties(msg)
+    if not p:
+        return True
+    name = board_of(boards, p.get("ID_PATH"))
+    if not name:
+        return True
+    c = containers[name]
+    ok = True
+    action, devname = p.get("ACTION"), p.get("DEVNAME")
+    if devname and p.get("SUBSYSTEM") in SUBSYSTEMS:
+        # The node first: the exporter opens it on the event.
+        if action == "remove":
+            ok = remove_node(c, devname)
+        else:
+            ok = make_node(c, devname)
+    if not send(c, msg):
+        return False
+    log("event", name, action, p.get("SUBSYSTEM"), devname or p.get("DEVPATH"))
+    return ok
+
+
+def drain(mon, boards, containers):
+    """Handles every udev message that waits on MON. Their number, and
+    False when one of them failed."""
+    n, ok = 0, True
+    while True:
+        try:
+            msg = mon.recv(65536, socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            return n, ok
+        n += 1
+        ok = handle(boards, containers, msg) and ok
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
+        sys.exit(__doc__.strip())
+    if os.geteuid() != 0:
+        sys.exit("board-devices must run as root")
+    boards = load(sys.argv[1])
+    containers = {name: Container(name) for name in boards}
+    mon = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_KOBJECT_UEVENT)
+    mon.bind((0, GROUP_UDEV))
+    starts = subprocess.Popen(
+        ["docker", "events", "--filter", "type=container", "--filter", "event=start",
+         "--format", "{{.Actor.Attributes.name}}"],
+        stdout=subprocess.PIPE)
+    # Read with os.read and split here: a buffered reader would keep a
+    # second line that came with the first until the next event.
+    starts_fd = starts.stdout.fileno()
+    pending = b""
+
+    def waiting():
+        return drain(mon, boards, containers)
+
+    clean = sync(boards, containers, drain=waiting)
+    next_sync = time.monotonic() + (SYNC_EVERY if clean else 2)
+    log("following udev for", ", ".join(sorted(boards)))
+    sel = selectors.DefaultSelector()
+    sel.register(mon, selectors.EVENT_READ)
+    sel.register(starts_fd, selectors.EVENT_READ)
+    while True:
+        for key, _ in sel.select(max(0.0, next_sync - time.monotonic())):
+            if key.fileobj == starts_fd:
+                data = os.read(starts_fd, 65536)
+                if not data:
+                    sys.exit("docker events ended")
+                pending += data
+                *lines, pending = pending.split(b"\n")
+                for line in lines:
+                    name = line.decode(errors="replace").strip()
+                    if name in boards:
+                        log("started", name)
+                        clean = sync(boards, containers, only=name, drain=waiting) and clean
+                continue
+            n, ok = waiting()
+            clean = ok and clean
+        if not clean or time.monotonic() >= next_sync:
+            clean = sync(boards, containers, drain=waiting)
+            next_sync = time.monotonic() + (SYNC_EVERY if clean else 2)
+
+
+if __name__ == "__main__":
+    main()

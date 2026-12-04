@@ -1,0 +1,40 @@
+<!--
+SPDX-FileCopyrightText: 2026 Linutronix GmbH
+
+SPDX-License-Identifier: Apache-2.0
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 270" width="840" height="270" role="img" aria-labelledby="t d">
+<title id="t">One exporter host per board</title>
+<desc id="d">The machine rack-01 runs one container per board, gw-board-01 and gw-board-02. Each has its own address, sshd, bouncer and exporter, and reaches only its own board. alice holds board-01: she is admitted to gw-board-01 and refused at gw-board-02.</desc>
+<defs>
+<marker id="m-line" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9198a1"/></marker>
+<marker id="m-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#58a6ff"/></marker>
+<marker id="m-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3fb950"/></marker>
+<marker id="m-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#f85149"/></marker>
+</defs>
+<g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect x="270" y="20" width="360" height="230" rx="10" fill="none" stroke="#6e7681" stroke-dasharray="5 4"/>
+<text x="284" y="42" font-size="12" fill="#9198a1" text-anchor="start">machine rack-01: no ordinary logins here</text>
+<rect x="20" y="105" width="150" height="54" rx="8" fill="#161b22" stroke="#9198a1"/>
+<text x="95" y="129" font-size="14" fill="#e6edf3" text-anchor="middle">alice's laptop</text>
+<text x="95" y="147" font-size="12" fill="#9198a1" text-anchor="middle">holds board-01</text>
+<rect x="290" y="60" width="320" height="64" rx="8" fill="#0c2d6b" stroke="#58a6ff"/>
+<text x="450" y="89" font-size="14" fill="#e6edf3" text-anchor="middle">container gw-board-01</text>
+<text x="450" y="107" font-size="12" fill="#9198a1" text-anchor="middle">own address, sshd, bouncer, exporter</text>
+<rect x="290" y="160" width="320" height="64" rx="8" fill="#0c2d6b" stroke="#58a6ff"/>
+<text x="450" y="189" font-size="14" fill="#e6edf3" text-anchor="middle">container gw-board-02</text>
+<text x="450" y="207" font-size="12" fill="#9198a1" text-anchor="middle">own address, sshd, bouncer, exporter</text>
+<rect x="680" y="65" width="140" height="54" rx="8" fill="#12261e" stroke="#3fb950"/>
+<text x="750" y="89" font-size="14" fill="#e6edf3" text-anchor="middle">board-01</text>
+<text x="750" y="107" font-size="12" fill="#9198a1" text-anchor="middle">her place</text>
+<rect x="680" y="165" width="140" height="54" rx="8" fill="#161b22" stroke="#9198a1"/>
+<text x="750" y="189" font-size="14" fill="#e6edf3" text-anchor="middle">board-02</text>
+<text x="750" y="207" font-size="12" fill="#9198a1" text-anchor="middle">not her place</text>
+<path d="M170 120L288 94" fill="none" stroke="#3fb950" stroke-width="1.5" marker-end="url(#m-ok)"/>
+<text x="214" y="92" font-size="12" fill="#3fb950" text-anchor="middle">admitted</text>
+<path d="M170 144L288 188" fill="none" stroke="#f85149" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#m-bad)"/>
+<text x="208" y="186" font-size="12" fill="#f85149" text-anchor="middle">refused</text>
+<path d="M610 92H678" fill="none" stroke="#9198a1" stroke-width="1.5" marker-end="url(#m-line)"/>
+<path d="M610 192H678" fill="none" stroke="#9198a1" stroke-width="1.5" marker-end="url(#m-line)"/>
+</g>
+</svg>

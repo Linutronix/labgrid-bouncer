@@ -1,0 +1,7 @@
+labgrid-bouncer
+Copyright 2026 Linutronix GmbH
+
+This product includes the coordinator protocol file of labgrid
+(internal/pb) and Go code generated from it:
+Copyright 2016-2017 Pengutronix, Jan Luebbe and Rouven Czerwinski,
+and the labgrid authors. It is licensed under LGPL-2.1-or-later.

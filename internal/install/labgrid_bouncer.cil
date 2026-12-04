@@ -1,0 +1,43 @@
+; labgrid_bouncer SELinux policy module, version 1, for the RHEL
+; family's targeted policy. Load it with:
+;   labgrid-bouncer selinux-module > labgrid_bouncer.cil
+;   semodule -i labgrid_bouncer.cil
+;
+; sshd runs "labgrid-bouncer check" from a bin_t file, so the check
+; stays in sshd_t; systemd runs the daemon in unconfined_service_t.
+; The daemon labels its listening socket labgrid_bouncer_sock_t, and
+; sshd_t may connect to that socket only.
+
+; check-setup tells this version from others by this type.
+(type labgrid_bouncer_v1_t)
+(roletype object_r labgrid_bouncer_v1_t)
+
+; /run/labgrid-bouncer and the socket file in it. The entry is written
+; under /var/run: the policy rewrites /run to /var/run before it
+; matches a path. systemd labels the directory when it creates it, and
+; the socket file inherits the type. The attributes are those of a pid
+; file, so that systemd and restorecon may manage it.
+(type labgrid_bouncer_run_t)
+(roletype object_r labgrid_bouncer_run_t)
+(typeattributeset pidfile (labgrid_bouncer_run_t))
+(typeattributeset file_type (labgrid_bouncer_run_t))
+(typeattributeset non_security_file_type (labgrid_bouncer_run_t))
+(typeattributeset non_auth_file_type (labgrid_bouncer_run_t))
+(filecon "/var/run/labgrid-bouncer(/.*)?" any (system_u object_r labgrid_bouncer_run_t ((s0) (s0))))
+
+; The daemon's listening socket and the sockets it accepts.
+(type labgrid_bouncer_sock_t)
+(roletype system_r labgrid_bouncer_sock_t)
+
+; connect(2) on a path socket needs write on the socket file and
+; connectto on the listening socket.
+(allow sshd_t labgrid_bouncer_run_t (sock_file (write)))
+(allow sshd_t labgrid_bouncer_sock_t (unix_stream_socket (connectto)))
+
+; Root's commands (status, setup's probe as the service user, which
+; stays in root's domain) connect as well.
+(allow unconfined_t labgrid_bouncer_sock_t (unix_stream_socket (connectto)))
+
+; The daemon creates, binds and listens on the socket, accepts on it,
+; reads the peer's credentials and answers.
+(allow unconfined_service_t labgrid_bouncer_sock_t (unix_stream_socket (create bind listen accept getattr getopt setopt read write)))

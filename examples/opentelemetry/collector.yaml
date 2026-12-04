@@ -1,0 +1,61 @@
+# OpenTelemetry Collector (otelcol-contrib) on an exporter host. Sends
+# labgrid-bouncer's log records and metrics to a central collector
+# over OTLP. See README.md in this directory.
+
+extensions:
+  # Remembers how far the journal was read, so that a restart of the
+  # collector neither loses nor repeats records.
+  file_storage:
+    directory: /var/lib/otelcol-contrib
+
+receivers:
+  journald:
+    matches:
+      - SYSLOG_IDENTIFIER: labgrid-bouncer
+      - _SYSTEMD_UNIT: labgrid-bouncer.service
+    convert_to_semantic_conventions: true
+    storage: file_storage
+    operators:
+      # Turns msg="session ended" names=[alice] pid=1234 into the
+      # attributes msg, names and pid, and takes the severity from
+      # level=.
+      - type: key_value_parser
+        parse_from: body
+        severity:
+          parse_from: attributes.level
+  # The bouncer's metrics file, read through node_exporter.
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: labgrid-bouncer
+          scrape_interval: 15s
+          static_configs:
+            - targets: [127.0.0.1:9100]
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: labgrid_bouncer_.*|node_textfile_.*
+              action: keep
+
+processors:
+  # Adds the host's name to every record and metric.
+  resource_detection:
+    detectors: [system]
+    system:
+      hostname_sources: [os]
+
+exporters:
+  otlp_grpc:
+    # Your central collector.
+    endpoint: collector.example.org:4317
+
+service:
+  extensions: [file_storage]
+  pipelines:
+    logs:
+      receivers: [journald]
+      processors: [resource_detection]
+      exporters: [otlp_grpc]
+    metrics:
+      receivers: [prometheus]
+      processors: [resource_detection]
+      exporters: [otlp_grpc]

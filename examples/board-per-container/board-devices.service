@@ -1,0 +1,13 @@
+[Unit]
+Description=Hand each board's devices to its container
+After=docker.service
+Requires=docker.service
+
+[Service]
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/local/sbin/board-devices /etc/board-devices/boards.json
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

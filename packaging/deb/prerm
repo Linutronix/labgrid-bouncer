@@ -1,0 +1,128 @@
+#!/bin/sh
+# Removing the package deletes /usr/bin/labgrid-bouncer. An sshd whose
+# drop-in still names it refuses every certificate login, so a setup
+# that uses this binary is undone first, and a failed undo fails the
+# removal. A setup made with another copy of the program is left alone.
+set -e
+
+BIN=/usr/bin/labgrid-bouncer
+STATE=/var/lib/labgrid-bouncer
+RECORD=$STATE/setup.json
+CONFIG=/etc/labgrid-bouncer/config.toml
+# While remove runs, this file keeps the state directory from being
+# deleted as empty, so that remove leaves removed.json there: the
+# postrm's purge learns from it what setup wrote.
+HOLD=$STATE/.dpkg-remove
+# Written once remove has undone the setup, holding the mode it had:
+# if dpkg then aborts the removal, postinst abort-remove says so.
+UNDONE=$STATE/.dpkg-undone
+DROPIN=/etc/ssh/sshd_config.d/00-labgrid-bouncer.conf
+
+# same_path succeeds when path $1 leads to $2, whether or not the file
+# is there: a package program that is already missing is still this
+# package's.
+same_path() {
+	[ "$(readlink -m -- "$1")" = "$(readlink -m -- "$2")" ]
+}
+
+# recorded_binary prints the binary a setup record names, or nothing.
+recorded_binary() {
+	sed -n 's/^  "Binary": "\(.*\)",$/\1/p' "$RECORD" 2>/dev/null | head -n 1
+}
+
+# recorded_config prints the configuration the setup record names.
+recorded_config() {
+	c=$(sed -n 's/^  "ConfigPath": "\(.*\)",$/\1/p' "$RECORD" 2>/dev/null | head -n 1)
+	echo "${c:-$CONFIG}"
+}
+
+# config_mode prints the mode the check takes from configuration $1
+# while the daemon is down: observe or enforce, or unknown where the
+# file is not safe or mode_scan may read it otherwise than the
+# check's TOML parser does. It must stay identical in prerm and
+# postinst; internal/install holds mode_scan to the Go code.
+config_mode() {
+	if ! [ -f "$1" ] || [ -L "$1" ] ||
+		[ -z "$(find "$1" "$(dirname -- "$1")" -maxdepth 0 -user 0 ! -perm /022 | sed -n 2p)" ]; then
+		echo unknown
+		return 0
+	fi
+	mode_scan <"$1"
+}
+
+# mode_scan reads a configuration on stdin and prints its mode as in
+# config_mode. Only a plain top-level mode = "word" line is read; any
+# other spelling of the key, a multi-line string or an unusual table
+# header gives unknown.
+mode_scan() {
+	awk '
+	{ sub(/\r$/, "") }
+	/"""|'"'''"'/ { u = 1; exit }
+	/^[ \t]*(#|$)/ { next }
+	/^[ \t]*\[/ { if ($0 !~ /^[ \t]*\[\[?[A-Za-z0-9_.-]+\]\]?[ \t]*(#.*)?$/) u = 1; exit }
+	/^[ \t]*["'"'"']?mode([^A-Za-z0-9_-]|$)/ {
+		if ($0 !~ /^[ \t]*mode[ \t]*=[ \t]*"[A-Za-z]*"[ \t]*(#.*)?$/) { u = 1; exit }
+		v = $0; sub(/^[^"]*"/, "", v); sub(/".*$/, "", v)
+		if (n++ && v != m) c = 1
+		m = v
+	}
+	END { if (u) print "unknown"; else if (c || m != "observe") print "enforce"; else print "observe" }'
+}
+
+# uses_this_binary succeeds when sshd or the unit may run $BIN, or
+# when that cannot be told: an unneeded remove costs a setup, a missed
+# one locks certificate logins out.
+uses_this_binary() {
+	if [ -e "$RECORD" ] || [ -L "$RECORD" ]; then
+		b=$(recorded_binary)
+		[ -z "$b" ] || same_path "$b" "$BIN"
+		return
+	fi
+	[ -e "$DROPIN" ] || return 1
+	# shellcheck disable=SC2013 # setup refuses paths with whitespace
+	for b in $(sed -n 's/^[[:space:]]*Authorized\(Keys\|Principals\)Command[[:space:]]\+\([^[:space:]]\+\).*/\2/Ip' "$DROPIN"); do
+		same_path "$b" "$BIN" && return 0
+	done
+	return 1
+}
+
+# state_safe succeeds when $STATE is a directory only root can write:
+# a link planted in it would turn a write there into one anywhere.
+state_safe() {
+	[ -d "$STATE" ] && ! [ -L "$STATE" ] &&
+		[ -n "$(find "$STATE" -maxdepth 0 -user 0 ! -perm /022)" ]
+}
+
+case "$1" in
+remove)
+	if uses_this_binary; then
+		if ! [ -x "$BIN" ]; then
+			echo "labgrid-bouncer: the setup on this host uses $BIN, which is missing, so it cannot be undone and the package stays installed: sshd would keep calling a program that is gone. Reinstall the package (apt install --reinstall labgrid-bouncer), then remove it again." >&2
+			exit 1
+		fi
+		mode=$(config_mode "$(recorded_config)")
+		echo "labgrid-bouncer: undoing setup before $BIN is removed"
+		if state_safe; then
+			: >"$HOLD"
+		fi
+		ok=true
+		"$BIN" remove || ok=false
+		if $ok && state_safe; then
+			printf '%s\n' "$mode" >"$UNDONE"
+		fi
+		rm -f "$HOLD"
+		if ! $ok; then
+			echo "labgrid-bouncer: \"labgrid-bouncer remove\" failed (see above), so the package stays installed: sshd may still call $BIN. Fix what it names, run \"labgrid-bouncer remove\", then remove the package again." >&2
+			exit 1
+		fi
+	elif [ -e "$RECORD" ]; then
+		echo "labgrid-bouncer: the setup on this host runs $(recorded_binary), not $BIN; it was left in place"
+	fi
+	;;
+upgrade | deconfigure | failed-upgrade) ;;
+*)
+	echo "prerm called with unknown argument '$1'" >&2
+	exit 1
+	;;
+esac
+exit 0
